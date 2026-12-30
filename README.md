@@ -4,9 +4,15 @@
 
 Everything runs on-device on Apple Silicon with zero cloud calls, zero telemetry, and no external Swift package dependencies.
 
-## Screenshot
+## Screenshots
 
-![Sotto macOS App](docs/screenshots/transcript.png)
+| Home | Live Recording |
+| :---: | :---: |
+| ![Sotto Home](docs/screenshots/home.png) | ![Sotto Recording](docs/screenshots/recording.png) |
+
+| Completed Transcript & History | Settings |
+| :---: | :---: |
+| ![Sotto History & Transcript](docs/screenshots/history.png) | ![Sotto Settings](docs/screenshots/settings.png) |
 
 ## Features
 
