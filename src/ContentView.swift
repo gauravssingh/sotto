@@ -851,23 +851,25 @@ struct ContentView: View {
             // Right: Auto-Paste Control + Primary Dictate Action
             autoPasteControl
 
-            Button {
-                state.toggleRecording(fromHotkey: false)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: state.isRecording ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(state.isRecording ? "Stop" : "Dictate")
-                        .fontWeight(.medium)
+            if state.phase != .ready || state.stagedFile != nil {
+                Button {
+                    state.toggleRecording(fromHotkey: false)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: state.isRecording ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(state.isRecording ? "Stop" : "Dictate")
+                            .fontWeight(.medium)
+                    }
+                    .frame(minWidth: 78)
                 }
-                .frame(minWidth: 78)
+                .buttonStyle(.borderedProminent)
+                .tint(state.isRecording ? DS.Colors.danger : DS.Colors.accent)
+                .controlSize(.regular)
+                .disabled(!state.isModelReady || state.isTranscribingFile)
+                .keyboardShortcut(.space, modifiers: [.command])
+                .help(state.isRecording ? "Stop recording (\(state.hotkeyPreset.label))" : "Start dictation (\(state.hotkeyPreset.label))")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(state.isRecording ? DS.Colors.danger : DS.Colors.accent)
-            .controlSize(.regular)
-            .disabled(!state.isModelReady || state.isTranscribingFile)
-            .keyboardShortcut(.space, modifiers: [.command])
-            .help(state.isRecording ? "Stop recording (⌥Space)" : "Start dictation (⌥Space)")
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, 9)
