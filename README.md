@@ -4,6 +4,10 @@
 
 Everything runs on-device on Apple Silicon with zero cloud calls, zero telemetry, and no external Swift package dependencies.
 
+## Screenshot
+
+![Sotto macOS App](docs/screenshots/transcript.png)
+
 ## Features
 
 - **Menu bar service:** Stays alive in your top bar even when the window is closed, with optional **Launch at Login** and **Start in menu bar only**.
