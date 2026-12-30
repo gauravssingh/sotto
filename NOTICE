@@ -1,0 +1,20 @@
+Sotto
+Copyright 2026 Gaurav Singh
+
+This product includes software and models from third-party open-source projects:
+
+1. tinyasr (https://github.com/dkaraush/tinyasr)
+   Licensed under the Apache License, Version 2.0.
+   Speech recognition library, C API headers (tinyasr.h, tinylid.h),
+   quantized INT4 Zipformer models, tinypar paragraphing model, and tinylid
+   spoken language identification model.
+   Published model hub: https://huggingface.co/TelegramMessenger/TinyASR
+
+2. YODAS v3 (https://huggingface.co/datasets/espnet/yodas3)
+   ESPnet, licensed under Creative Commons Attribution 3.0 (CC BY 3.0).
+   Primary training corpus for the upstream tinyasr models; see the dataset
+   card for per-source attribution.
+
+3. Silero VAD (https://github.com/snakers4/silero-vad)
+   Licensed under the MIT License.
+   Voice activity detection used by tinyasr and tinylid.

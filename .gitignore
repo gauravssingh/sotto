@@ -1,0 +1,11 @@
+build/
+.DS_Store
+*.log
+*.aiff
+*.wav
+*.m4a
+*.mp3
+*.tzf
+*.onnx
+*.tpar
+*.bin
