@@ -134,10 +134,19 @@ enum AutoPasteHelper {
         guard !trimmed.isEmpty else { return }
 
         let pb = NSPasteboard.general
-        let previousString = restoreClipboard ? pb.string(forType: .string) : nil
+        // Snapshot all pasteboard items and types (images, RTF, URLs, files, text, etc.)
+        let savedItems: [[(NSPasteboard.PasteboardType, Data)]] = restoreClipboard
+            ? (pb.pasteboardItems ?? []).map { item in
+                item.types.compactMap { type in
+                    guard let data = item.data(forType: type) else { return nil }
+                    return (type, data)
+                }
+            }
+            : []
 
         pb.clearContents()
         pb.setString(trimmed, forType: .string)
+        let pastedChangeCount = pb.changeCount
 
         guard isAccessibilityTrusted(prompt: false) else {
             return
@@ -153,11 +162,23 @@ enum AutoPasteHelper {
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
 
-        if restoreClipboard, let prev = previousString {
+        if restoreClipboard {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if pb.string(forType: .string) == trimmed {
-                    pb.clearContents()
-                    pb.setString(prev, forType: .string)
+                // Only restore if nothing else modified the clipboard in the meantime
+                guard pb.changeCount == pastedChangeCount else { return }
+                pb.clearContents()
+                if !savedItems.isEmpty {
+                    let restored: [NSPasteboardItem] = savedItems.compactMap { entries in
+                        guard !entries.isEmpty else { return nil }
+                        let item = NSPasteboardItem()
+                        for (type, data) in entries {
+                            item.setData(data, forType: type)
+                        }
+                        return item
+                    }
+                    if !restored.isEmpty {
+                        pb.writeObjects(restored)
+                    }
                 }
             }
         }
