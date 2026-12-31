@@ -152,18 +152,25 @@ enum AutoPasteHelper {
             return
         }
 
-        let src = CGEventSource(stateID: .hidSystemState)
-        let vKey: CGKeyCode = 9 // 'v'
-        let down = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: true)
-        down?.flags = .maskCommand
-        let up = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: false)
-        up?.flags = .maskCommand
+        // Wait briefly so the user's physical hotkey modifiers (e.g. Option in ⌥Space) are released
+        // before synthesizing Cmd+V, otherwise macOS/terminals can interpret it as Opt+Cmd+V.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            let src = CGEventSource(stateID: .hidSystemState)
+            src?.localEventsSuppressionInterval = 0.0
+            let vKey: CGKeyCode = 9 // 'v'
+            let down = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: true)
+            down?.flags = .maskCommand
+            let up = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: false)
+            up?.flags = .maskCommand
 
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
+            down?.post(tap: .cghidEventTap)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                up?.post(tap: .cghidEventTap)
+            }
+        }
 
         if restoreClipboard {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 // Only restore if nothing else modified the clipboard in the meantime
                 guard pb.changeCount == pastedChangeCount else { return }
                 pb.clearContents()
