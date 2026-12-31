@@ -57,8 +57,22 @@ if [[ -f "$SRC_DIR/AppIcon.icns" ]]; then
   cp "$SRC_DIR/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 fi
 
-echo "Ad-hoc signing Sotto.app..."
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_ID="${SOTTO_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"Sotto Local Dev"'; then
+    SIGN_ID="Sotto Local Dev"
+  else
+    SIGN_ID="-"
+  fi
+fi
+
+if [[ "$SIGN_ID" == "-" ]]; then
+  echo "Ad-hoc signing Sotto.app (run ./scripts/setup_signing.sh for a stable local identity)..."
+  codesign --force --deep --sign - "$APP_DIR"
+else
+  echo "Signing Sotto.app with identity '$SIGN_ID'..."
+  codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+fi
 
 echo "Compiling sotto-cli..."
 swiftc \
