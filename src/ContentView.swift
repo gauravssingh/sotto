@@ -568,22 +568,24 @@ struct ContentView: View {
                             .font(.system(size: 13.5, weight: .semibold))
                             .lineLimit(1)
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Text(AppState.displayName(for: state.selectedLanguage))
                         Text("•")
                         Text(formatTime(state.lastDurationSeconds))
                             .monospacedDigit()
                         Text("•")
-                        Text("\(state.wordCount) words")
+                        Text("\(state.wordCount)w")
                             .monospacedDigit()
                         if let rtfx = state.lastInferenceSpeedX {
                             Text("•")
-                            Text(String(format: "%.0f× realtime", rtfx))
+                            Text(String(format: "%.0f× RT", rtfx))
                                 .monospacedDigit()
                         }
                     }
                     .font(DS.Fonts.caption)
                     .foregroundStyle(DS.Colors.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Spacer()

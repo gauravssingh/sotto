@@ -24,7 +24,7 @@ struct SettingsView: View {
             privacyTab
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
         }
-        .frame(width: 520, height: 340)
+        .frame(width: 640, height: 380)
         .onAppear {
             state.refreshPermissions(promptAccessibility: false)
         }
