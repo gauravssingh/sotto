@@ -104,7 +104,7 @@ final class TinyASREngine {
         self.loadedModelPath = asrPath
     }
 
-    func startSession(language: String, beam: UInt32 = 0) throws {
+    func startSession(language: String, beam: UInt32 = 0, context: String? = nil, contextScore: Float = 1.5) throws {
         freeSession()
         guard let m = models else {
             throw TinyASRError.modelNotFound("No model loaded")
@@ -113,6 +113,11 @@ final class TinyASREngine {
         guard let s = tinyasr_session_new(m, language, nil, beam, 0, &errBuf, errBuf.count) else {
             let msg = String(cString: errBuf)
             throw TinyASRError.sessionFailed(msg.isEmpty ? "Unknown error" : msg)
+        }
+        if let ctx = context?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty {
+            ctx.withCString { cCtx in
+                tinyasr_session_set_context(s, cCtx, nil, nil, contextScore)
+            }
         }
         self.session = s
     }
@@ -190,6 +195,8 @@ final class TinyASREngine {
         pcm: [Float],
         language: String,
         beam: UInt32 = 0,
+        context: String? = nil,
+        contextScore: Float = 1.5,
         shouldCancel: (() -> Bool)? = nil,
         onProgress: ((Float, String) -> Void)? = nil
     ) throws -> [ASRWord] {
@@ -202,6 +209,11 @@ final class TinyASREngine {
             throw TinyASRError.sessionFailed(msg.isEmpty ? "Unknown error" : msg)
         }
         defer { tinyasr_file_free(f) }
+        if let ctx = context?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty {
+            ctx.withCString { cCtx in
+                tinyasr_file_set_context(f, cCtx, nil, nil, contextScore)
+            }
+        }
 
         var allWords: [ASRWord] = []
         let chunkSize = 16000 * 10 // 10 s chunks

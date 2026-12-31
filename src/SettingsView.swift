@@ -139,6 +139,24 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Custom Vocabulary (Context Biasing)") {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("e.g. Herdr, Sotto, paste, Kubernetes, API", text: $state.customVocabulary)
+                        .textFieldStyle(.roundedBorder)
+                    Text("Comma- or space-separated words/names boosted during decoding via tinyasr context biasing. Works offline with zero latency cost.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Bias Strength")
+                    Slider(value: $state.contextBiasScore, in: 1.0...3.0, step: 0.1)
+                    Text(String(format: "%.1f", state.contextBiasScore))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, alignment: .trailing)
+                }
+            }
+
             Section("Status") {
                 LabeledContent("Model State") {
                     HStack(spacing: 6) {

@@ -96,6 +96,8 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
         static let inputDeviceUID = "tinyasr.inputDeviceUID"
         static let showHUD = "tinyasr.showHUD"
         static let startInMenuBarOnly = "tinyasr.startInMenuBarOnly"
+        static let customVocabulary = "tinyasr.customVocabulary"
+        static let contextBiasScore = "tinyasr.contextBiasScore"
     }
 
     // Core UI state
@@ -135,6 +137,12 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published var startInMenuBarOnly: Bool {
         didSet { UserDefaults.standard.set(startInMenuBarOnly, forKey: DefaultsKey.startInMenuBarOnly) }
+    }
+    @Published var customVocabulary: String {
+        didSet { UserDefaults.standard.set(customVocabulary, forKey: DefaultsKey.customVocabulary) }
+    }
+    @Published var contextBiasScore: Double {
+        didSet { UserDefaults.standard.set(contextBiasScore, forKey: DefaultsKey.contextBiasScore) }
     }
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
     @Published var hudStatusMessage: String?
@@ -295,6 +303,9 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
         self.selectedInputUID = defaults.string(forKey: DefaultsKey.inputDeviceUID) ?? ""
         self.showHUD = defaults.object(forKey: DefaultsKey.showHUD) == nil ? true : defaults.bool(forKey: DefaultsKey.showHUD)
         self.startInMenuBarOnly = defaults.bool(forKey: DefaultsKey.startInMenuBarOnly)
+        self.customVocabulary = defaults.string(forKey: DefaultsKey.customVocabulary) ?? ""
+        let savedScore = defaults.double(forKey: DefaultsKey.contextBiasScore)
+        self.contextBiasScore = savedScore > 0 ? savedScore : 1.5
 
         let base = Self.resolveProjectRoot()
         self.modelsDir = base.appendingPathComponent("models")
@@ -331,7 +342,12 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         )
                         let chosen = detected?.code ?? self.selectedLanguage
                         do {
-                            try self.engine.startSession(language: chosen, beam: 0)
+                            try self.engine.startSession(
+                                language: chosen,
+                                beam: 0,
+                                context: self.customVocabulary,
+                                contextScore: Float(self.contextBiasScore)
+                            )
                             self.liveSessionStarted = true
                             let events = self.engine.pushSession(pcm: self.pendingAutoDetectPCM)
                             self.pendingAutoDetectPCM.removeAll(keepingCapacity: false)
@@ -685,7 +701,12 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if useAutoLID {
                         self.liveSessionStarted = false
                     } else {
-                        try self.engine.startSession(language: lang, beam: 0)
+                        try self.engine.startSession(
+                            language: lang,
+                            beam: 0,
+                            context: self.customVocabulary,
+                            contextScore: Float(self.contextBiasScore)
+                        )
                         self.liveSessionStarted = true
                     }
                     DispatchQueue.main.async {
@@ -775,7 +796,12 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     candidates: self.engine.supportedLanguages
                 )
                 let chosen = detected?.code ?? self.selectedLanguage
-                if (try? self.engine.startSession(language: chosen, beam: 0)) != nil {
+                if (try? self.engine.startSession(
+                    language: chosen,
+                    beam: 0,
+                    context: self.customVocabulary,
+                    contextScore: Float(self.contextBiasScore)
+                )) != nil {
                     events.append(contentsOf: self.engine.pushSession(pcm: self.pendingAutoDetectPCM))
                     events.append(contentsOf: self.engine.finishSession())
                     DispatchQueue.main.async {
@@ -1000,6 +1026,8 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     pcm: pcm,
                     language: lang,
                     beam: 0,
+                    context: self.customVocabulary,
+                    contextScore: Float(self.contextBiasScore),
                     shouldCancel: { [weak self] in self?.isCancelRequested ?? false },
                     onProgress: { [weak self] progress, _ in
                         DispatchQueue.main.async {
