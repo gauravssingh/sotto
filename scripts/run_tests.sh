@@ -96,6 +96,19 @@ struct TestRunner {
         }
         check(didCancel, "transcribeFile respects shouldCancel")
 
+        // 4. Deterministic replace rules & filler stripping
+        let rules = [
+            ReplaceRule(find: "herder", replace: "Herdr", caseSensitive: false, wholeWord: true, enabled: true),
+            ReplaceRule(find: "based", replace: "paste", caseSensitive: false, wholeWord: true, enabled: true),
+            ReplaceRule(find: "disabled", replace: "NOPE", caseSensitive: false, wholeWord: true, enabled: false),
+        ]
+        let cleaned = TextPostProcessor.applyDeterministic(
+            "um, I want to use herder and uh based it disabled here",
+            rules: rules,
+            stripFillers: true
+        )
+        check(cleaned == "I want to use Herdr and paste it disabled here", "TextPostProcessor deterministic cleanup failed: got '\\(cleaned)'")
+
         print("ALL \\(passed) UNIT TESTS PASSED")
     }
 }
@@ -109,6 +122,7 @@ swiftc \
   -Xcc "-I$INCLUDE_DIR" \
   -import-objc-header "$SRC_DIR/BridgingHeader.h" \
   "$SRC_DIR/TinyASREngine.swift" \
+  "$SRC_DIR/TextPostProcessor.swift" \
   "$SRC_DIR/HistoryStore.swift" \
   "$TEST_SRC" \
   "$LIB_PATH" \

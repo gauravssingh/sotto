@@ -98,6 +98,9 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
         static let startInMenuBarOnly = "tinyasr.startInMenuBarOnly"
         static let customVocabulary = "tinyasr.customVocabulary"
         static let contextBiasScore = "tinyasr.contextBiasScore"
+        static let replaceRules = "tinyasr.replaceRules"
+        static let stripFillerWords = "tinyasr.stripFillerWords"
+        static let aiCleanupConfig = "tinyasr.aiCleanupConfig"
     }
 
     // Core UI state
@@ -144,6 +147,25 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var contextBiasScore: Double {
         didSet { UserDefaults.standard.set(contextBiasScore, forKey: DefaultsKey.contextBiasScore) }
     }
+    @Published var replaceRules: [ReplaceRule] {
+        didSet {
+            if let data = try? JSONEncoder().encode(replaceRules) {
+                UserDefaults.standard.set(data, forKey: DefaultsKey.replaceRules)
+            }
+        }
+    }
+    @Published var stripFillerWords: Bool {
+        didSet { UserDefaults.standard.set(stripFillerWords, forKey: DefaultsKey.stripFillerWords) }
+    }
+    @Published var aiCleanupConfig: AICleanupConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(aiCleanupConfig) {
+                UserDefaults.standard.set(data, forKey: DefaultsKey.aiCleanupConfig)
+            }
+        }
+    }
+    @Published var aiTestStatus: String?
+    @Published var isTestingAI: Bool = false
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
     @Published var hudStatusMessage: String?
     @Published var showHistorySidebar: Bool = false
@@ -306,6 +328,19 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
         self.customVocabulary = defaults.string(forKey: DefaultsKey.customVocabulary) ?? ""
         let savedScore = defaults.double(forKey: DefaultsKey.contextBiasScore)
         self.contextBiasScore = savedScore > 0 ? savedScore : 1.5
+        if let rulesData = defaults.data(forKey: DefaultsKey.replaceRules),
+           let decoded = try? JSONDecoder().decode([ReplaceRule].self, from: rulesData) {
+            self.replaceRules = decoded
+        } else {
+            self.replaceRules = TextPostProcessor.defaultRules
+        }
+        self.stripFillerWords = defaults.bool(forKey: DefaultsKey.stripFillerWords)
+        if let aiData = defaults.data(forKey: DefaultsKey.aiCleanupConfig),
+           let decoded = try? JSONDecoder().decode(AICleanupConfig.self, from: aiData) {
+            self.aiCleanupConfig = decoded
+        } else {
+            self.aiCleanupConfig = AICleanupConfig()
+        }
 
         let base = Self.resolveProjectRoot()
         self.modelsDir = base.appendingPathComponent("models")
@@ -440,6 +475,23 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func refreshInputDevices() {
         availableInputDevices = AudioCapture.listInputDevices()
+    }
+
+    func testAICleanupConnection() {
+        isTestingAI = true
+        aiTestStatus = "Testing…"
+        let cfg = aiCleanupConfig
+        Task {
+            let result = await TextPostProcessor.runAICleanup("um hello herder this is a test", config: cfg)
+            await MainActor.run {
+                self.isTestingAI = false
+                if result.usedAI {
+                    self.aiTestStatus = "OK → \"\(result.text)\""
+                } else {
+                    self.aiTestStatus = "Failed: \(result.error ?? "AI provider is off")"
+                }
+            }
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -817,73 +869,101 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
             DispatchQueue.main.async {
                 self.apply(events: events)
                 self.partialText = ""
-                let finalText = self.committedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.editableTranscript = finalText
-                self.lastSource = .dictation
-                self.lastDurationSeconds = capturedDuration
+                let rawText = self.committedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rules = self.replaceRules
+                let stripFillers = self.stripFillerWords
+                let aiConfig = self.aiCleanupConfig
+                let deterministicText = TextPostProcessor.applyDeterministic(
+                    rawText,
+                    rules: rules,
+                    stripFillers: stripFillers
+                )
+                let finalize: (String, String?) -> Void = { finalText, aiNote in
+                    self.editableTranscript = finalText
+                    self.lastSource = .dictation
+                    self.lastDurationSeconds = capturedDuration
 
-                if !finalText.isEmpty {
-                    let wordsCount = finalText.split { $0.isWhitespace || $0.isNewline }.count
-                    let avgChunk = self.liveAvgChunkMs
-                    let peakChunk = self.livePeakChunkMs
-                    let ttfw = self.liveTTFWMs
-                    let totalInfMs = self.liveTotalPushMs
-                    let speedX = totalInfMs > 0 ? (capturedDuration / (totalInfMs / 1000.0)) : 0
-                    if totalInfMs > 0 {
-                        self.lastInferenceMs = totalInfMs
-                        self.lastInferenceSpeedX = speedX
-                    }
-                    self.recordMetric(PerfMetricEntry(
-                        timestamp: Date(),
-                        label: Self.makeDictationTitle(from: finalText),
-                        source: .dictation,
-                        audioSeconds: capturedDuration,
-                        inferenceMs: totalInfMs,
-                        wordCount: wordsCount,
-                        speedX: speedX,
-                        avgChunkMs: avgChunk,
-                        peakChunkMs: peakChunk,
-                        ttfwMs: ttfw
-                    ))
-
-                    let record = TranscriptRecord(
-                        id: UUID(),
-                        title: Self.makeDictationTitle(from: finalText),
-                        source: .dictation,
-                        language: self.selectedLanguage,
-                        modelPackID: self.selectedPack.id,
-                        createdAt: Date(),
-                        durationSeconds: capturedDuration,
-                        text: finalText,
-                        filePath: nil,
-                        words: self.committedWords
-                    )
-                    self.history.add(record)
-                    self.activeRecordID = record.id
-                    self.phase = .completed
-                    self.statusText = "Completed"
-
-                    if shouldPaste {
-                        let trusted = AutoPasteHelper.isAccessibilityTrusted(prompt: false)
-                        self.accessibilityTrusted = trusted
-                        AutoPasteHelper.pasteText(finalText, restoreClipboard: true)
-                        let msg = trusted ? "Pasted" : "Copied"
-                        self.showToast(trusted ? "Pasted into active app" : "Copied — grant Accessibility to auto-paste")
-                        if self.showHUD {
-                            self.hudStatusMessage = msg
-                            self.hudController.showBrieflyThenHide(delay: 1.2)
+                    if !finalText.isEmpty {
+                        let wordsCount = finalText.split { $0.isWhitespace || $0.isNewline }.count
+                        let avgChunk = self.liveAvgChunkMs
+                        let peakChunk = self.livePeakChunkMs
+                        let ttfw = self.liveTTFWMs
+                        let totalInfMs = self.liveTotalPushMs
+                        let speedX = totalInfMs > 0 ? (capturedDuration / (totalInfMs / 1000.0)) : 0
+                        if totalInfMs > 0 {
+                            self.lastInferenceMs = totalInfMs
+                            self.lastInferenceSpeedX = speedX
                         }
-                    } else if self.showHUD {
-                        self.hudController.hide()
+                        self.recordMetric(PerfMetricEntry(
+                            timestamp: Date(),
+                            label: Self.makeDictationTitle(from: finalText),
+                            source: .dictation,
+                            audioSeconds: capturedDuration,
+                            inferenceMs: totalInfMs,
+                            wordCount: wordsCount,
+                            speedX: speedX,
+                            avgChunkMs: avgChunk,
+                            peakChunkMs: peakChunk,
+                            ttfwMs: ttfw
+                        ))
+
+                        let record = TranscriptRecord(
+                            id: UUID(),
+                            title: Self.makeDictationTitle(from: finalText),
+                            source: .dictation,
+                            language: self.selectedLanguage,
+                            modelPackID: self.selectedPack.id,
+                            createdAt: Date(),
+                            durationSeconds: capturedDuration,
+                            text: finalText,
+                            filePath: nil,
+                            words: self.committedWords
+                        )
+                        self.history.add(record)
+                        self.activeRecordID = record.id
+                        self.phase = .completed
+                        self.statusText = "Completed"
+
+                        if shouldPaste {
+                            let trusted = AutoPasteHelper.isAccessibilityTrusted(prompt: false)
+                            self.accessibilityTrusted = trusted
+                            AutoPasteHelper.pasteText(finalText, restoreClipboard: true)
+                            let msg = trusted ? "Pasted" : "Copied"
+                            self.showToast(aiNote ?? (trusted ? "Pasted into active app" : "Copied — grant System Override to auto-paste"))
+                            if self.showHUD {
+                                self.hudStatusMessage = msg
+                                self.hudController.showBrieflyThenHide(delay: 1.2)
+                            }
+                        } else {
+                            if let aiNote { self.showToast(aiNote) }
+                            if self.showHUD { self.hudController.hide() }
+                        }
+                    } else {
+                        self.phase = .ready
+                        self.statusText = "No speech detected"
+                        self.showToast("No speech detected")
+                        if self.showHUD {
+                            self.hudStatusMessage = "No speech detected"
+                            self.hudController.showBrieflyThenHide(delay: 1.1)
+                        }
+                    }
+                }
+
+                if aiConfig.provider == .openAICompatible && !deterministicText.isEmpty {
+                    self.statusText = "Cleaning up with local LLM…"
+                    if self.showHUD {
+                        self.hudStatusMessage = "Cleaning up…"
+                        self.hudController.show()
+                    }
+                    Task {
+                        let res = await TextPostProcessor.runAICleanup(deterministicText, config: aiConfig)
+                        await MainActor.run {
+                            let note = res.usedAI ? nil : "AI cleanup skipped (\(res.error ?? "unavailable"))"
+                            finalize(res.text, note)
+                        }
                     }
                 } else {
-                    self.phase = .ready
-                    self.statusText = "No speech detected"
-                    self.showToast("No speech detected")
-                    if self.showHUD {
-                        self.hudStatusMessage = "No speech detected"
-                        self.hudController.showBrieflyThenHide(delay: 1.1)
-                    }
+                    finalize(deterministicText, nil)
                 }
             }
         }
@@ -1038,55 +1118,79 @@ final class AppState: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let elapsed = max(0.001, CFAbsoluteTimeGetCurrent() - startTime)
                 let elapsedMs = elapsed * 1000.0
                 let rtfx = durationSec / elapsed
-                let finalText = TinyASREngine.formatWords(words).trimmingCharacters(in: .whitespacesAndNewlines)
-                let wordsCount = finalText.split { $0.isWhitespace || $0.isNewline }.count
+                let rawFinalText = TinyASREngine.formatWords(words).trimmingCharacters(in: .whitespacesAndNewlines)
 
                 DispatchQueue.main.async {
-                    self.stopProcessingTimer()
-                    self.isTranscribingFile = false
-                    self.selectedLanguage = lang
-                    self.committedWords = words
-                    self.editableTranscript = finalText
-                    self.fileProgress = 1.0
-                    self.lastSource = .file
-                    self.lastDurationSeconds = durationSec
-                    self.lastInferenceSpeedX = rtfx
-                    self.lastInferenceMs = elapsedMs
-                    self.liveAvgChunkMs = nil
-                    self.livePeakChunkMs = nil
-                    self.liveTTFWMs = nil
-                    self.prepareAudioPlayer(url: info.url)
-
-                    self.recordMetric(PerfMetricEntry(
-                        timestamp: Date(),
-                        label: info.name,
-                        source: .file,
-                        audioSeconds: durationSec,
-                        inferenceMs: elapsedMs,
-                        wordCount: wordsCount,
-                        speedX: rtfx,
-                        avgChunkMs: nil,
-                        peakChunkMs: nil,
-                        ttfwMs: nil
-                    ))
-
-                    let record = TranscriptRecord(
-                        id: UUID(),
-                        title: info.name,
-                        source: .file,
-                        language: lang,
-                        modelPackID: self.selectedPack.id,
-                        createdAt: Date(),
-                        durationSeconds: durationSec,
-                        text: finalText,
-                        filePath: info.url.path,
-                        words: words
+                    let rules = self.replaceRules
+                    let stripFillers = self.stripFillerWords
+                    let aiConfig = self.aiCleanupConfig
+                    let deterministicText = TextPostProcessor.applyDeterministic(
+                        rawFinalText,
+                        rules: rules,
+                        stripFillers: stripFillers
                     )
-                    self.history.add(record)
-                    self.activeRecordID = record.id
-                    self.phase = .completed
-                    self.statusText = String(format: "Done [%@%@] • %.0f× realtime", lang.uppercased(), lidNote, rtfx)
-                    self.showToast(String(format: "Transcribed in %.2fs (%.0f× realtime)", elapsed, rtfx))
+
+                    let finishFile: (String, String?) -> Void = { finalText, aiNote in
+                        let wordsCount = finalText.split { $0.isWhitespace || $0.isNewline }.count
+                        self.stopProcessingTimer()
+                        self.isTranscribingFile = false
+                        self.selectedLanguage = lang
+                        self.committedWords = words
+                        self.editableTranscript = finalText
+                        self.fileProgress = 1.0
+                        self.lastSource = .file
+                        self.lastDurationSeconds = durationSec
+                        self.lastInferenceSpeedX = rtfx
+                        self.lastInferenceMs = elapsedMs
+                        self.liveAvgChunkMs = nil
+                        self.livePeakChunkMs = nil
+                        self.liveTTFWMs = nil
+                        self.prepareAudioPlayer(url: info.url)
+
+                        self.recordMetric(PerfMetricEntry(
+                            timestamp: Date(),
+                            label: info.name,
+                            source: .file,
+                            audioSeconds: durationSec,
+                            inferenceMs: elapsedMs,
+                            wordCount: wordsCount,
+                            speedX: rtfx,
+                            avgChunkMs: nil,
+                            peakChunkMs: nil,
+                            ttfwMs: nil
+                        ))
+
+                        let record = TranscriptRecord(
+                            id: UUID(),
+                            title: info.name,
+                            source: .file,
+                            language: lang,
+                            modelPackID: self.selectedPack.id,
+                            createdAt: Date(),
+                            durationSeconds: durationSec,
+                            text: finalText,
+                            filePath: info.url.path,
+                            words: words
+                        )
+                        self.history.add(record)
+                        self.activeRecordID = record.id
+                        self.phase = .completed
+                        self.statusText = String(format: "Done [%@%@] • %.0f× realtime", lang.uppercased(), lidNote, rtfx)
+                        self.showToast(aiNote ?? String(format: "Transcribed in %.2fs (%.0f× realtime)", elapsed, rtfx))
+                    }
+
+                    if aiConfig.provider == .openAICompatible && !deterministicText.isEmpty {
+                        self.statusText = "Cleaning up with local LLM…"
+                        Task {
+                            let res = await TextPostProcessor.runAICleanup(deterministicText, config: aiConfig)
+                            await MainActor.run {
+                                let note = res.usedAI ? nil : "AI cleanup skipped (\(res.error ?? "unavailable"))"
+                                finishFile(res.text, note)
+                            }
+                        }
+                    } else {
+                        finishFile(deterministicText, nil)
+                    }
                 }
             } catch TinyASRError.cancelled {
                 DispatchQueue.main.async {

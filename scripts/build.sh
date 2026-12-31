@@ -31,6 +31,7 @@ swiftc \
   -import-objc-header "$SRC_DIR/BridgingHeader.h" \
   "$SRC_DIR/DesignTokens.swift" \
   "$SRC_DIR/TinyASREngine.swift" \
+  "$SRC_DIR/TextPostProcessor.swift" \
   "$SRC_DIR/HistoryStore.swift" \
   "$SRC_DIR/AudioCapture.swift" \
   "$SRC_DIR/HotkeyManager.swift" \

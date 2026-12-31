@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @State private var showClearHistoryConfirm = false
+    @State private var newRuleFind = ""
+    @State private var newRuleReplace = ""
 
     var body: some View {
         TabView {
@@ -15,6 +17,9 @@ struct SettingsView: View {
             engineTab
                 .tabItem { Label("Engine", systemImage: "cpu") }
 
+            cleanupTab
+                .tabItem { Label("Cleanup", systemImage: "wand.and.stars") }
+
             dictationTab
                 .tabItem { Label("Dictation", systemImage: "mic") }
 
@@ -24,7 +29,7 @@ struct SettingsView: View {
             privacyTab
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
         }
-        .frame(width: 640, height: 380)
+        .frame(width: 720, height: 430)
         .onAppear {
             state.refreshPermissions(promptAccessibility: false)
         }
@@ -172,6 +177,94 @@ struct SettingsView: View {
                         NSWorkspace.shared.open(state.unpackedDir)
                     }
                     .controlSize(.small)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var cleanupTab: some View {
+        Form {
+            Section("Deterministic Cleanup (0 ms, Offline)") {
+                Toggle("Strip filler words (um, uh, er, hmm)", isOn: $state.stripFillerWords)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach($state.replaceRules) { $rule in
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: $rule.enabled)
+                                .labelsHidden()
+                            TextField("Find", text: $rule.find)
+                                .textFieldStyle(.roundedBorder)
+                            Image(systemName: "arrow.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("Replace", text: $rule.replace)
+                                .textFieldStyle(.roundedBorder)
+                            Toggle("Word", isOn: $rule.wholeWord)
+                                .toggleStyle(.checkbox)
+                                .font(.caption)
+                                .help("Match whole word only")
+                            Button {
+                                state.replaceRules.removeAll { $0.id == rule.id }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField("Add word to replace (e.g. based)", text: $newRuleFind)
+                            .textFieldStyle(.roundedBorder)
+                        Image(systemName: "arrow.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Replacement (e.g. paste)", text: $newRuleReplace)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Add") {
+                            let f = newRuleFind.trimmingCharacters(in: .whitespaces)
+                            guard !f.isEmpty else { return }
+                            state.replaceRules.append(ReplaceRule(find: f, replace: newRuleReplace))
+                            newRuleFind = ""
+                            newRuleReplace = ""
+                        }
+                        .controlSize(.small)
+                        .disabled(newRuleFind.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+
+            Section("Optional Local AI Post-Processing") {
+                Picker("Provider", selection: $state.aiCleanupConfig.provider) {
+                    ForEach(AICleanupProvider.allCases) { p in
+                        Text(p.label).tag(p)
+                    }
+                }
+
+                if state.aiCleanupConfig.provider == .openAICompatible {
+                    TextField("Endpoint URL", text: $state.aiCleanupConfig.endpointURL)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Model Name", text: $state.aiCleanupConfig.modelName)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("API Key (optional for localhost)", text: $state.aiCleanupConfig.apiKey)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button(state.isTestingAI ? "Testing…" : "Test Connection") {
+                            state.testAICleanupConnection()
+                        }
+                        .controlSize(.small)
+                        .disabled(state.isTestingAI)
+                        if let status = state.aiTestStatus {
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Text("Falls back gracefully to your deterministic rules if the server is offline or times out.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
