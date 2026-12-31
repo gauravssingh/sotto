@@ -124,15 +124,31 @@ final class AudioCapture {
         guard !isRunning else { return }
         let inputNode = engine.inputNode
         applySelectedDeviceIfNeeded(to: inputNode)
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+
+        // Always read inputFormat first; after engine.reset() or when no mic is selected,
+        // outputFormat(forBus: 0) can report 0 Hz / 0 channels, causing installTap to throw NSException (SIGABRT).
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        let outFormat = inputNode.outputFormat(forBus: 0)
+        let tapFormat: AVAudioFormat
+        if outFormat.sampleRate > 0 && outFormat.channelCount > 0 {
+            tapFormat = outFormat
+        } else if hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 {
+            tapFormat = hwFormat
+        } else {
+            throw AudioLoadError.conversionFailed("No active microphone input detected. Connect a microphone or check System Settings → Sound → Input.")
+        }
+
+        guard let converter = AVAudioConverter(from: tapFormat, to: targetFormat) else {
             throw AudioLoadError.converterCreationFailed
         }
         self.converter = converter
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+        // Ensure no stale tap remains before installing a new one
+        inputNode.removeTap(onBus: 0)
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
             guard let self else { return }
-            let ratio = self.targetFormat.sampleRate / inputFormat.sampleRate
+            let ratio = self.targetFormat.sampleRate / max(1, tapFormat.sampleRate)
             let outFrames = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 16)
             guard let outBuf = AVAudioPCMBuffer(pcmFormat: self.targetFormat, frameCapacity: outFrames) else {
                 return
